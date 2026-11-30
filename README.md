@@ -1,14 +1,10 @@
 # Simple Tasks (Android)
 
-Open this folder in Android Studio (Hedgehog or newer), let Gradle sync, then Run on a phone/emulator.
-Or: Build > Build APK(s), copy the APK to your phone.
+Today tab: tick tasks off each day. Report tab: completion %, streaks, 7/30-day chart, per-task stats.
+Reminders repeat (if you chose an interval) until the task is ticked off; ticking it (in the app or
+from the notification's "Mark done" button) stops reminders for the rest of that day.
 
-Using AI to add a plan:
-1. Tap "Copy AI prompt", paste into any AI, replace <DESCRIBE YOUR GOAL HERE>.
-2. Copy the JSON it returns, tap "Import plan (JSON)", paste, Import.
+AI plan: menu (⋮) > "Copy AI prompt" > paste into any AI > copy its JSON > menu > "Import plan (JSON)".
 
-JSON format:
-{"tasks":[{"title":"Drink water","time":"2026-11-29 09:00","repeatMinutes":120},
-          {"title":"Call mom","time":"18:30","repeatMinutes":0}]}
-time: "yyyy-MM-dd HH:mm" or "HH:mm" (optional). repeatMinutes: 0 = once.
-Tap a task in the list to delete it. Allow notifications when asked.
+{"tasks":[{"title":"Drink water","time":"09:00","repeatMinutes":120,"daily":true},
+          {"title":"Dentist","time":"2026-12-01 15:30","repeatMinutes":0,"daily":false}]}

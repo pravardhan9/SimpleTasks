@@ -24,7 +24,7 @@ object Scheduler {
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now()
         val done = Store.doneSet(c)
-        for (offset in 0..1) {
+        for (offset in 0..3650) {
             val day = today.plusDays(offset.toLong())
             if (!t.dueOn(day) || done.contains(Store.key(t.id, day))) continue
             val base = day.atStartOfDay(zone).toInstant().toEpochMilli()

@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.NotificationManager
 import android.app.TimePickerDialog
+import android.app.DatePickerDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -48,8 +49,8 @@ class MainActivity : Activity() {
     private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 
-    private val repeatLabels = listOf("Remind once", "Every 30 min", "Every hour", "Every 2 hours", "Every 3 hours", "Every 4 hours")
-    private val repeatValues = listOf(0, 30, 60, 120, 180, 240)
+    private val repeatLabels = listOf("Remind once", "Every 30 min", "Every hour", "Every 2 hours", "Every 3 hours", "Every 4 hours", "Every 8 hours", "Every 12 hours", "Every 24 hours")
+    private val repeatValues = listOf(0, 30, 60, 120, 180, 240, 480, 720, 1440)
 
     private lateinit var titleView: TextView
     private lateinit var subtitleView: TextView
@@ -141,7 +142,7 @@ class MainActivity : Activity() {
         top.addView(titleView, LinearLayout.LayoutParams(0, WRAP, 1f))
         top.addView(menuBtn)
 
-        subtitleView = tv("", 14, Color.parseColor("#C7D2FE"))
+        subtitleView = tv("PROJECT ME  •  Small steps. Every day.", 14, Color.parseColor("#C7D2FE"))
         progressText = tv("", 14, Color.WHITE, true)
         progressText.setPadding(0, dp(14), 0, dp(6))
         progressWrap = LinearLayout(this)
@@ -229,10 +230,12 @@ class MainActivity : Activity() {
         val pm = PopupMenu(this, anchor)
         pm.menu.add(0, 1, 0, "Import plan (JSON)")
         pm.menu.add(0, 2, 1, "Copy AI prompt")
+        pm.menu.add(0, 3, 2, "How to use Project ME")
         pm.setOnMenuItemClickListener {
             when (it.itemId) {
                 1 -> showImport()
                 2 -> copyPrompt()
+                3 -> showHelp()
             }
             true
         }
@@ -277,7 +280,7 @@ class MainActivity : Activity() {
         todayList.removeAllViews()
         for (t in due) todayList.addView(taskRow(t, today, done.contains(Store.key(t.id, today))), cardParams())
 
-        val later = tasks.filter { !it.daily && LocalDate.parse(it.date).isAfter(today) }.sortedBy { it.date }
+        val later = tasks.filter { LocalDate.parse(it.date).isAfter(today) }.sortedWith(compareBy<Task> { it.date }.thenBy { it.minuteOfDay })
         if (later.isNotEmpty()) {
             val h = tv("UPCOMING", 12, MUTED, true)
             h.setPadding(dp(4), dp(10), 0, dp(8))
@@ -288,8 +291,12 @@ class MainActivity : Activity() {
                 col.orientation = LinearLayout.VERTICAL
                 col.addView(tv(t.title, 16, TEXT, true))
                 col.addView(tv(t.date + "  •  " + fmtTime(t.minuteOfDay), 13, MUTED))
-                row.addView(col)
-                row.setOnLongClickListener { confirmDelete(t); true }
+                row.addView(col, LinearLayout.LayoutParams(0, WRAP, 1f))
+                val actions = tv("⋮", 22, MUTED, true)
+                actions.setPadding(dp(14), dp(4), 0, dp(4))
+                actions.setOnClickListener { showTaskActions(actions, t) }
+                row.addView(actions)
+                row.setOnClickListener { showTaskDialog(t) }
                 todayList.addView(row, cardParams())
             }
         }
@@ -299,11 +306,6 @@ class MainActivity : Activity() {
             e.gravity = Gravity.CENTER
             e.setPadding(dp(16), dp(60), dp(16), 0)
             todayList.addView(e)
-        } else if (due.isNotEmpty()) {
-            val hint = tv("Long-press a task to delete it", 12, MUTED)
-            hint.gravity = Gravity.CENTER
-            hint.setPadding(0, dp(8), 0, 0)
-            todayList.addView(hint)
         }
     }
 
@@ -331,8 +333,11 @@ class MainActivity : Activity() {
 
         row.addView(cb)
         row.addView(col, LinearLayout.LayoutParams(0, WRAP, 1f))
+        val actions = tv("⋮", 22, MUTED, true)
+        actions.setPadding(dp(12), dp(4), 0, dp(4))
+        actions.setOnClickListener { showTaskActions(actions, t) }
+        row.addView(actions)
         row.setOnClickListener { cb.toggle() }
-        row.setOnLongClickListener { confirmDelete(t); true }
         return row
     }
 
@@ -521,17 +526,31 @@ class MainActivity : Activity() {
         }
     }
 
-    // ------------------------------------------------------------------ Add task
+    // ------------------------------------------------------------------ Task create / edit
 
-    private fun addTask(title: String, minute: Int, rep: Int, daily: Boolean, date: LocalDate): Task {
-        val t = Task(Store.nextId(this), title, minute, rep, daily, date.toString())
-        Store.save(this, Store.load(this) + t)
-        Scheduler.schedule(this, t)
-        return t
+    private fun saveTask(existing: Task?, title: String, minute: Int, rep: Int, daily: Boolean, date: LocalDate): Task {
+        val task = if (existing == null) {
+            Task(Store.nextId(this), title, minute, rep, daily, date.toString())
+        } else {
+            existing.copy(title = title, minuteOfDay = minute, repeatMin = rep, daily = daily, date = date.toString())
+        }
+        val list = Store.load(this).toMutableList()
+        if (existing == null) list.add(task) else {
+            Scheduler.cancel(this, existing)
+            val index = list.indexOfFirst { it.id == existing.id }
+            if (index >= 0) list[index] = task else list.add(task)
+        }
+        Store.save(this, list)
+        Scheduler.schedule(this, task)
+        refresh()
+        return task
     }
 
-    private fun showAddDialog() {
-        var minute = LocalTime.now().plusHours(1).hour * 60
+    private fun showAddDialog() = showTaskDialog(null)
+
+    private fun showTaskDialog(existing: Task?) {
+        var minute = existing?.minuteOfDay ?: ((LocalTime.now().plusHours(1).hour) * 60 + LocalTime.now().minute)
+        var date = existing?.let { LocalDate.parse(it.date) } ?: LocalDate.now()
 
         val form = LinearLayout(this)
         form.orientation = LinearLayout.VERTICAL
@@ -539,45 +558,90 @@ class MainActivity : Activity() {
 
         val title = EditText(this)
         title.hint = "What do you need to do?"
+        title.setText(existing?.title ?: "")
         title.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
 
+        val dateBtn = Button(this)
+        fun updateDateLabel() {
+            dateBtn.text = "📅  ${date.dayOfMonth} ${date.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())} ${date.year}"
+        }
+        updateDateLabel()
+        dateBtn.setOnClickListener {
+            DatePickerDialog(this, { _, y, m, d ->
+                date = LocalDate.of(y, m + 1, d)
+                updateDateLabel()
+            }, date.year, date.monthValue - 1, date.dayOfMonth).show()
+        }
+
         val timeBtn = Button(this)
-        timeBtn.text = "⏰  " + fmtTime(minute)
+        fun updateTimeLabel() { timeBtn.text = "⏰  ${fmtTime(minute)}" }
+        updateTimeLabel()
         timeBtn.setOnClickListener {
             TimePickerDialog(this, { _, h, m ->
                 minute = h * 60 + m
-                timeBtn.text = "⏰  " + fmtTime(minute)
+                updateTimeLabel()
             }, minute / 60, minute % 60, true).show()
         }
 
         val spin = Spinner(this)
         spin.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, repeatLabels)
+        spin.setSelection(repeatValues.indexOf(existing?.repeatMin ?: 0).coerceAtLeast(0))
 
         val daily = CheckBox(this)
-        daily.text = "Repeat every day"
-        daily.isChecked = true
+        daily.text = "Repeat every day from this date"
+        daily.isChecked = existing?.daily ?: true
 
         form.addView(title)
-        form.addView(tv("First reminder at", 12, MUTED).apply { setPadding(0, dp(12), 0, 0) })
+        form.addView(tv("Schedule date", 12, MUTED).apply { setPadding(0, dp(12), 0, 0) })
+        form.addView(dateBtn)
+        form.addView(tv("First reminder", 12, MUTED).apply { setPadding(0, dp(8), 0, 0) })
         form.addView(timeBtn)
-        form.addView(tv("Keep reminding me until it's done", 12, MUTED).apply { setPadding(0, dp(8), 0, 0) })
+        form.addView(tv("Repeat reminder until completed", 12, MUTED).apply { setPadding(0, dp(8), 0, 0) })
         form.addView(spin)
         form.addView(daily)
 
         AlertDialog.Builder(this)
-            .setTitle("New task")
+            .setTitle(if (existing == null) "Add task" else "Edit task")
             .setView(form)
-            .setPositiveButton("Add") { _, _ ->
+            .setPositiveButton(if (existing == null) "Add task" else "Save changes") { _, _ ->
                 val name = title.text.toString().trim()
                 if (name.isEmpty()) {
                     toast("Enter a task name")
                     return@setPositiveButton
                 }
-                val t = addTask(name, minute, repeatValues[spin.selectedItemPosition], daily.isChecked, LocalDate.now())
-                if (Scheduler.nextFire(this, t) == 0L) toast("That time has already passed today")
-                refresh()
+                val unchangedPastDailyStart = existing?.daily == true && date == LocalDate.parse(existing.date)
+                if (date.isBefore(LocalDate.now()) && !unchangedPastDailyStart) {
+                    toast("Choose today or a future date")
+                    return@setPositiveButton
+                }
+                val saved = saveTask(existing, name, minute, repeatValues[spin.selectedItemPosition], daily.isChecked, date)
+                if (Scheduler.nextFire(this, saved, System.currentTimeMillis()) == 0L) {
+                    toast("Saved. The reminder time may already have passed for today.")
+                }
             }
             .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showTaskActions(anchor: View, task: Task) {
+        val menu = PopupMenu(this, anchor)
+        menu.menu.add(0, 1, 0, "Edit task")
+        menu.menu.add(0, 2, 1, "Delete task")
+        menu.setOnMenuItemClickListener {
+            when (it.itemId) {
+                1 -> showTaskDialog(task)
+                2 -> confirmDelete(task)
+            }
+            true
+        }
+        menu.show()
+    }
+
+    private fun showHelp() {
+        AlertDialog.Builder(this)
+            .setTitle("Make today count")
+            .setMessage("Use Project ME to turn goals into small actions. Add tasks for today or schedule them for a future date. Edit or delete any task from its ⋮ menu. Tick tasks off as you complete them. Import an AI-generated plan from the top-right menu; dated tasks will appear under Upcoming until their scheduled day.")
+            .setPositiveButton("Got it", null)
             .show()
     }
 
@@ -585,10 +649,11 @@ class MainActivity : Activity() {
 
     private fun copyPrompt() {
         val today = LocalDate.now().toString()
-        val prompt = """Create a task plan for: <DESCRIBE YOUR GOAL HERE>.
+        val prompt = """Create a practical task plan for: <DESCRIBE YOUR GOAL HERE>.
+Use realistic, actionable tasks. Avoid overloading the day; prioritize what matters most.
 Reply with ONLY JSON, no explanation, in exactly this format:
-{"tasks":[{"title":"Drink water","time":"09:00","repeatMinutes":120,"daily":true},{"title":"Dentist","time":"$today 15:30","repeatMinutes":0,"daily":false}]}
-Rules: "time" is the first reminder, 24h local time, either "HH:mm" or "yyyy-MM-dd HH:mm" (today is $today). "daily": true = repeat every day, false = one-time on the given date. "repeatMinutes": 0 = remind once, otherwise keep reminding every N minutes until the task is ticked off that day."""
+{"tasks":[{"title":"Drink water","time":"09:00","repeatMinutes":120,"daily":true},{"title":"Dentist appointment","time":"2026-12-02 15:30","repeatMinutes":0,"daily":false}]}
+Rules: "time" is the first reminder in 24-hour local time. Use "HH:mm" for a daily task starting today, or "yyyy-MM-dd HH:mm" for a task on a specific date. Today is $today. "daily": true repeats every day from that date; false is a one-time task. "repeatMinutes": 0 means one reminder; otherwise repeat every N minutes until marked done that day. Do not schedule tasks in the past. Keep future tasks on their requested dates."""
         (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
             .setPrimaryClip(ClipData.newPlainText("prompt", prompt))
         toast("Prompt copied. Paste it into any AI, then import the JSON it returns.")
@@ -605,8 +670,9 @@ Rules: "time" is the first reminder, 24h local time, either "HH:mm" or "yyyy-MM-
             .setView(box)
             .setPositiveButton("Import") { _, _ ->
                 try {
-                    toast("Imported ${importPlan(box.text.toString())} tasks")
-                    refresh()
+                    val count = importPlan(box.text.toString())
+                    showTab(0)
+                    toast("Imported $count tasks. Check Today and Upcoming.")
                 } catch (e: Exception) {
                     toast("Could not read JSON: ${e.message}")
                 }
@@ -616,18 +682,28 @@ Rules: "time" is the first reminder, 24h local time, either "HH:mm" or "yyyy-MM-
     }
 
     private fun importPlan(raw: String): Int {
-        val s = raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-        val arr = if (s.startsWith("[")) JSONArray(s) else JSONObject(s).getJSONArray("tasks")
+        val cleaned = raw.trim()
+            .replace(Regex("^```(?:json)?\\s*", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s*```$"), "")
+            .trim()
+        val arr = if (cleaned.startsWith("[")) JSONArray(cleaned) else JSONObject(cleaned).getJSONArray("tasks")
         val parsed = ArrayList<Task>()
+        val today = LocalDate.now()
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
-            val title = o.getString("title").trim()
+            val title = o.optString("title", "").trim()
+            if (title.isEmpty()) continue
             val rep = o.optInt("repeatMinutes", 0).coerceAtLeast(0)
-            val w = parseWhen(o.optString("time", ""))
-            val date = w.first
-            val daily = if (o.has("daily")) o.getBoolean("daily") else date == null
-            parsed.add(Task(Store.nextId(this), title, w.second, rep, daily, (date ?: LocalDate.now()).toString()))
+            val rawWhen = o.optString("time", "")
+            val w = parseWhen(rawWhen)
+            val explicitDate = if (o.has("date") && o.optString("date").isNotBlank()) LocalDate.parse(o.getString("date")) else w.first
+            val daily = if (o.has("daily")) o.optBoolean("daily", false) else explicitDate == null
+            // Plans copied from an older chat may contain yesterday's date. Bring overdue one-time
+            // imports forward to today so they are visible and actionable instead of disappearing.
+            val effectiveDate = if (!daily && explicitDate != null && explicitDate.isBefore(today)) today else (explicitDate ?: today)
+            parsed.add(Task(Store.nextId(this), title, w.second, rep, daily, effectiveDate.toString()))
         }
+        if (parsed.isEmpty()) throw IllegalArgumentException("No valid tasks were found")
         Store.save(this, Store.load(this) + parsed)
         parsed.forEach { Scheduler.schedule(this, it) }
         return parsed.size
